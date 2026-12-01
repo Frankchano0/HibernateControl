@@ -60,23 +60,21 @@ struct ShellHelper {
         }
     }
 
-    /// 启动 caffeinate 后台进程，全面阻止系统进入任何形式的睡眠。
-    /// caffeinate 是 macOS 自带工具，使用多个标志实现全面防护：
-    ///   -d 防止显示器睡眠, -i 防止空闲睡眠,
-    ///   -m 防止磁盘睡眠, -s 防止系统睡眠, -u 模拟用户活跃
+    /// 启动 caffeinate 后台进程，阻止系统和磁盘睡眠，允许显示器独立关闭。
+    /// 使用 -i/-m/-s；不持有显示器或用户活跃断言。
     /// 返回 Process 对象，调用方可以通过 terminate() 来终止。
     /// - Returns: 正在运行的 caffeinate Process 实例
     static func launchCaffeinate() throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
         let appPID = String(ProcessInfo.processInfo.processIdentifier)
-        process.arguments = ["-dimsu", "-w", appPID]  // 仅跟随本 App 生命周期防睡眠
+        process.arguments = ["-ims", "-w", appPID]  // 仅跟随本 App 生命周期防睡眠
         try process.run()
         return process
     }
 
     /// 启动 caffeinate（不阻止系统睡眠）。
-    /// 使用 -dimu 标志：防止空闲/显示器/磁盘睡眠 + 模拟用户活跃，
+    /// 使用 -im 标志：防止系统和磁盘空闲睡眠，允许显示器关闭。
     /// 但不持有 PreventSystemSleep assertion，允许电源键/pmset sleepnow 触发睡眠。
     /// 配合 disablesleep=1 使用：disablesleep 阻止合盖睡眠，caffeinate 阻止空闲睡眠，
     /// 而电源键路径畅通。
@@ -84,7 +82,7 @@ struct ShellHelper {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
         let appPID = String(ProcessInfo.processInfo.processIdentifier)
-        process.arguments = ["-dimu", "-w", appPID]  // 不含 -s，允许电源键触发系统睡眠
+        process.arguments = ["-im", "-w", appPID]  // 不含 -s，允许电源键触发系统睡眠
         try process.run()
         return process
     }

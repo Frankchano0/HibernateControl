@@ -214,6 +214,9 @@ struct ContentView: View {
                 (LidMode.sleepOnLidClose, lang.t("合盖睡眠", "Sleep on Close"), "moon.fill"),
                 (LidMode.noSleepOnLidClose, lang.t("合盖不睡眠", "Stay Awake"), "eye.fill"),
             ])
+            Text(lang.t("合盖不睡眠时同时关闭所有屏幕（含外接显示器），开盖后恢复显示。", "Stay Awake also turns all displays off (including external ones) on close and restores them on open."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } applyAction: {
             await viewModel.applyLidMode()
         }
@@ -472,7 +475,7 @@ struct ContentView: View {
                 label: lang.t("合上盖子后", "When lid closes"),
                 value: viewModel.lidWillSleep
                     ? lang.t("进入休眠", "Sleeps")
-                    : lang.t("保持运行", "Stays awake"),
+                    : lang.t("保持运行并关闭屏幕", "Stays awake, displays off"),
                 valueColor: viewModel.lidWillSleep ? .green : .orange,
                 detail: (
                     cmd: viewModel.lidWillSleep
@@ -480,7 +483,7 @@ struct ContentView: View {
                         : "pmset -g | grep disablesleep  → 1  /  pgrep caffeinate",
                     explain: viewModel.lidWillSleep
                         ? lang.t("disablesleep=0，合盖后 macOS 正常触发睡眠流程", "disablesleep=0: macOS sleeps normally on lid close")
-                        : lang.t("disablesleep=1 或 caffeinate 进程阻止了睡眠，合盖后系统继续运行", "disablesleep=1 or caffeinate prevents sleep – system stays on")
+                        : lang.t("合盖后系统继续运行，同时关闭所有屏幕（含外接）；开盖后恢复显示", "System stays awake with all displays off (including external) on close; opening the lid restores displays")
                 )
             )
             configRow(
@@ -693,7 +696,7 @@ struct ContentView: View {
         if lidSleeps {
             parts.append(lang.t("合盖后进入\(hmName)", "Lid close enters \(hmName)"))
         } else {
-            parts.append(lang.t("合盖后保持运行", "Stays awake when lid closes"))
+            parts.append(lang.t("合盖后保持运行并关闭屏幕", "Stays awake with displays off when lid closes"))
         }
 
         // 电源键

@@ -3,6 +3,7 @@
 *.o
 *.d
 DerivedData/
+.lid-display-work/
 
 # Don't track the binary inside .app (it gets rebuilt)
 # But DO track the .app structure (Info.plist, icon, etc.)

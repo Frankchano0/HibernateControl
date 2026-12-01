@@ -320,6 +320,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         KeyboardCleaner.shared.stop()  // 确保退出时键盘解锁
         TrackpadCleaner.shared.stop()  // 确保退出时触控板解锁
         stopBlinkAnimation()
+        viewModel.stopManagedPowerControls()
         if let monitor = globalHotKeyMonitor {
             NSEvent.removeMonitor(monitor)
         }

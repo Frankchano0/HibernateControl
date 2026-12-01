@@ -34,7 +34,7 @@ macOS 菜单栏电源管理工具，无需终端，直观控制系统休眠、�
 |------|------|
 | 🌙 **自动休眠** | 系统 / 显示器休眠计时器（永不 或 自定义分钟数，分电池 / 充电分别设置） |
 | 💾 **磁盘休眠** | 磁盘空闲多久后停转（0 = 永不） |
-| 💻 **合盖行为** | 合盖后继续运行（caffeinate）或 正常进入休眠 |
+| 💻 **合盖行为** | 合盖后继续运行并关闭所有屏幕（含外接），开盖恢复显示；或正常进入休眠 |
 | 😴 **休眠模式** | 三种模式切换，附唤醒速度 / 断电保护 / 待机耗电说明，支持立即执行 |
 | 🔘 **电源键行为** | 短按电源键：关闭屏幕 或 进入睡眠 |
 | 📋 **系统配置** | 结构化展示当前 pmset 实际状态，每行可展开查看系统指令与白话解读 |
@@ -82,11 +82,12 @@ macOS 菜单栏电源管理工具，无需终端，直观控制系统休眠、�
 ```bash
 git clone https://github.com/Frankchano0/HibernateControl.git
 cd HibernateControl
-swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos13.0 \
+swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos14.0 \
   -framework SwiftUI -framework AppKit -framework Foundation \
   -parse-as-library \
   HibernateControlApp.swift LanguageManager.swift ContentView.swift \
-  HibernateViewModel.swift ShellHelper.swift \
+  HibernateViewModel.swift ShellHelper.swift LidDisplayController.swift \
+  KeyboardCleaner.swift TrackpadCleaner.swift \
   -o HibernateControl.app/Contents/MacOS/HibernateControl
 open HibernateControl.app
 ```
@@ -146,7 +147,7 @@ macOS sleep management is powerful but completely hidden from normal users:
 |---------|-------------|
 | 🌙 **Auto Sleep** | Set system / display sleep timer per power source (battery vs charging) or disable entirely |
 | 💾 **Disk Hibernate** | Control idle spin-down time (0 = never) |
-| 💻 **Lid Behavior** | Stay awake on lid close (via caffeinate) or sleep normally |
+| 💻 **Lid Behavior** | Stay awake with all displays off (including external) on close and restore on open, or sleep normally |
 | 😴 **Hibernate Mode** | Switch between 3 modes with speed / safety / power metrics; execute immediately |
 | 🔘 **Power Button** | Short press: turn off display only, or put system to sleep |
 | 📋 **System Config** | Structured live view of pmset state; tap any row to expand the terminal command + plain-English explanation |
@@ -194,11 +195,12 @@ Tap any row to expand:
 ```bash
 git clone https://github.com/Frankchano0/HibernateControl.git
 cd HibernateControl
-swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos13.0 \
+swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos14.0 \
   -framework SwiftUI -framework AppKit -framework Foundation \
   -parse-as-library \
   HibernateControlApp.swift LanguageManager.swift ContentView.swift \
-  HibernateViewModel.swift ShellHelper.swift \
+  HibernateViewModel.swift ShellHelper.swift LidDisplayController.swift \
+  KeyboardCleaner.swift TrackpadCleaner.swift \
   -o HibernateControl.app/Contents/MacOS/HibernateControl
 open HibernateControl.app
 ```

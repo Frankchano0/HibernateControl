@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import IOKit
 
 // MARK: - Enums（枚举定义）
 
@@ -94,7 +95,7 @@ final class HibernateViewModel: ObservableObject {
     @Published var powerButtonMode: PowerButtonMode = .systemSleep {
         didSet {
             guard !isLoadingSettings else { return }
-            // 合盖不睡眠时，电源键模式变化需要切换 caffeinate 变体（-dimsu vs -dimu）
+            // 合盖不睡眠时，电源键模式变化需要切换系统睡眠断言（-ims 与 -im）
             if lidMode == .noSleepOnLidClose && !lidStatus.isApplying {
                 Task { await applyLidMode() }
             }
@@ -134,6 +135,7 @@ final class HibernateViewModel: ObservableObject {
     // MARK: Internal（内部状态）
     /// caffeinate 子进程引用，用于在"合盖不睡眠"模式下保持系统唤醒。
     private var caffeinateProcess: Process?
+    private let lidDisplayController = LidDisplayController()
 
     /// 加载系统设置时抑制 didSet 联动逻辑
     private var isLoadingSettings = false
@@ -150,6 +152,9 @@ final class HibernateViewModel: ObservableObject {
         refreshPmsetInfo()  // 启动时立即读取当前系统电源设置
         loadCurrentSettings()  // 从系统读取当前值，同步到 UI
         cleanupOrphanCaffeinate()  // 启动时清理与当前设置矛盾的孤儿进程
+        if lidMode == .noSleepOnLidClose {
+            _ = startLidDisplayMonitoring()
+        }
     }
 
     // MARK: - Orphan Cleanup（启动时安全检查）
@@ -350,7 +355,7 @@ final class HibernateViewModel: ObservableObject {
     func applyLidMode() async {
         lidStatus = .applying
         do {
-            stopCaffeinate()
+            stopManagedPowerControls()
             switch lidMode {
             case .sleepOnLidClose:
                 let cmd = [
@@ -380,11 +385,15 @@ final class HibernateViewModel: ObservableObject {
                 }
                 // 根据电源键模式选择 caffeinate 变体：
                 // - 电源键=进入睡眠 → 不含 -s，保留电源键睡眠路径
-                // - 电源键=关闭屏幕 → 含 -s，全面阻止（电源键不触发睡眠，无需保留路径）
+                // - 电源键=关闭屏幕 → 含 -s，阻止系统睡眠
                 if powerButtonMode == .systemSleep {
                     caffeinateProcess = try ShellHelper.launchCaffeinateLight()
                 } else {
                     caffeinateProcess = try ShellHelper.launchCaffeinate()
+                }
+                guard startLidDisplayMonitoring() else {
+                    refreshPmsetInfo()
+                    return
                 }
             }
             lidStatus = .applied
@@ -466,7 +475,7 @@ final class HibernateViewModel: ObservableObject {
         hibernateNowStatus = .applying
         do {
             // Step 1: 暂停本 App 自己创建的 caffeinate（不动第三方进程）
-            stopCaffeinate()
+            stopManagedPowerControls()
 
             // Step 2: 刷新阻止源诊断；只提示，不自动暂停或杀掉第三方进程
             refreshSleepBlockerDiagnostics()
@@ -504,7 +513,7 @@ final class HibernateViewModel: ObservableObject {
         sleepNowStatus = .applying
         do {
             // Step 1: 停掉本 App 自己创建的 caffeinate（不动第三方进程）
-            stopCaffeinate()
+            stopManagedPowerControls()
 
             // Step 2: 刷新阻止源诊断；只提示，不自动暂停或杀掉第三方进程
             refreshSleepBlockerDiagnostics()
@@ -527,7 +536,7 @@ final class HibernateViewModel: ObservableObject {
         sleepNoWakeStatus = .applying
         do {
             // 停掉本 App 自己创建的 caffeinate；第三方阻止源只诊断不处理。
-            stopCaffeinate()
+            stopManagedPowerControls()
             refreshSleepBlockerDiagnostics()
             try await Task.sleep(nanoseconds: 300_000_000)
 
@@ -621,6 +630,20 @@ final class HibernateViewModel: ObservableObject {
     }
 
     // MARK: - Helpers（辅助方法）
+
+    private func startLidDisplayMonitoring() -> Bool {
+        let result = lidDisplayController.start()
+        guard result == kIOReturnSuccess else {
+            lidStatus = .error("Cannot monitor lid display: \(result)")
+            return false
+        }
+        return true
+    }
+
+    func stopManagedPowerControls() {
+        lidDisplayController.stop()
+        stopCaffeinate()
+    }
 
     /// 终止当前 App 启动的 caffeinate 进程，不影响用户或其他 App 的 caffeinate。
     private func stopCaffeinate() {
