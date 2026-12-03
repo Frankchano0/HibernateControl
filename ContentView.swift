@@ -23,6 +23,8 @@ enum AppTheme {
 
     /// 睡眠模式区块 — 靛蓝色
     static let sleep = SectionColor(icon: .indigo, accent: .indigo)
+    /// 自动关屏区块 — 薄荷色
+    static let displayOff = SectionColor(icon: .mint, accent: .mint)
     /// 磁盘睡眠区块 — 橙色
     static let disk = SectionColor(icon: .orange, accent: .orange)
     /// 合盖模式区块 — 青色
@@ -49,6 +51,7 @@ struct ContentView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: AppTheme.sectionSpacing) {
                     sleepModeCard
+                    displayOffCard
                     displayLockCard
                     lidModeCard
                     powerButtonCard
@@ -82,7 +85,7 @@ struct ContentView: View {
             Text("HibernateControl")
                 .font(.system(size: 15, weight: .semibold))
             Spacer()
-            Text("v2.0")
+            Text("v6.1")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, 6)
@@ -95,8 +98,8 @@ struct ContentView: View {
     }
 
     // MARK: - Sleep Mode Card（睡眠模式设置卡片）
-    // 控制 macOS 系统和显示器的睡眠时间。
-    // - "Never Sleep"：永不睡眠（pmset sleep 0 displaysleep 0）
+    // 控制 macOS 系统睡眠时间（pmset sleep），不触碰关屏计时器。
+    // - "Never Sleep"：系统永不自动睡眠（pmset sleep 0）
     // - "Custom"：自定义电池/充电状态下的睡眠分钟数
 
     private var sleepModeCard: some View {
@@ -135,7 +138,52 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - Display Off Card（自动关屏设置卡片）
+    // 控制显示器闲置多久后自动关闭（pmset displaysleep），与系统睡眠、锁屏相互独立。
+    // - "Never"：屏幕永不自动关闭（pmset displaysleep 0）
+    // - "Custom"：自定义电池/充电状态下的关屏分钟数
+
+    private var displayOffCard: some View {
+        SettingCard(
+            icon: "display",
+            iconColor: .mint,
+            title: lang.t("自动关屏", "Display Off"),
+            status: viewModel.displayOffStatus
+        ) {
+            VStack(spacing: 10) {
+                modePicker(selection: $viewModel.displayOffMode, options: [
+                    (SleepMode.neverSleep, lang.t("永不关屏", "Never"), "infinity"),
+                    (SleepMode.custom, lang.t("自定义", "Custom"), "slider.horizontal.3"),
+                ])
+
+                if viewModel.displayOffMode == .custom {
+                    VStack(spacing: 6) {
+                        minuteRow(
+                            icon: "battery.25",
+                            label: lang.t("电池", "Battery"),
+                            value: $viewModel.displayOffBatteryMinutes,
+                            accent: .mint
+                        )
+                        minuteRow(
+                            icon: "bolt.fill",
+                            label: lang.t("充电中", "Charging"),
+                            value: $viewModel.displayOffChargingMinutes,
+                            accent: .mint
+                        )
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        } applyAction: {
+            await viewModel.applyDisplayOff()
+        }
+    }
+
     // MARK: - Display Lock Card（自动锁屏设置卡片）
+    // 真正的锁屏控制：屏幕关闭（或屏保启动）后，是否需要输入密码才能回到桌面。
+    // - "Never"：不要求密码，关屏后唤醒直接回桌面
+    // - "Custom"：关屏 N 分钟后要求密码（N 分钟内唤醒免密）
+    // 计时从屏幕关闭那一刻起算；若「自动关屏」设为永不，锁屏不会自动触发。
 
     private var displayLockCard: some View {
         SettingCard(
@@ -153,12 +201,17 @@ struct ContentView: View {
                 if viewModel.displayLockMode == .custom {
                     minuteRow(
                         icon: "clock",
-                        label: lang.t("闲置后锁屏", "Lock after idle"),
+                        label: lang.t("关屏后多少分钟锁屏", "Minutes after display off"),
                         value: $viewModel.displayLockMinutes,
-                        accent: .cyan
+                        accent: .cyan,
+                        zeroText: lang.t("立即", "Immediately")
                     )
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
+                Text(lang.t("锁屏计时从屏幕关闭起算；自动关屏设为永不时锁屏不会触发。", "Lock timer starts when the display turns off; never-off display means locking never triggers."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } applyAction: {
             await viewModel.applyDisplayLock()
@@ -611,9 +664,17 @@ struct ContentView: View {
                 viewModel.checkSleepBlockers()
             }
 
-            // 显示器关闭行
+            // 显示器关闭行 — 展示分电源档实况（电池/充电各自配置）
             let dispBlocked = !viewModel.sysDisplaySleepBlockers.isEmpty
             let dispVal = viewModel.sysDisplaySleep
+            let batTxt = displayProfileText(viewModel.sysDisplayOffBattery)
+            let acTxt = displayProfileText(viewModel.sysDisplayOffAC)
+            let dispExplainHead: String = dispBlocked
+                ? lang.t("有程序阻止显示器关闭（如全屏播放、caffeinate -d）。", "A process is preventing display sleep. ")
+                : (dispVal == 0
+                    ? lang.t("当前电源下 displaysleep=0，显示器不会自动关闭。", "displaysleep=0 on current power source: display never turns off. ")
+                    : lang.t("当前电源下显示器闲置 \(dispVal) 分钟后自动关闭。", "Display turns off after \(dispVal) min idle on current power source. "))
+            let dispExplainTail: String = lang.t("分档配置：电池 \(batTxt)／充电 \(acTxt)。", "Per-source: battery \(batTxt) / charging \(acTxt).")
             configRow(
                 icon: "display",
                 iconColor: .cyan,
@@ -626,12 +687,8 @@ struct ContentView: View {
                         : lang.t("\(dispVal) 分钟后", "After \(dispVal) min")),
                 valueColor: dispBlocked ? .orange : (dispVal == 0 ? .secondary : .primary),
                 detail: (
-                    cmd: "pmset -g | grep displaysleep  → \(dispVal < 0 ? "?" : "\(dispVal)")\(dispBlocked ? " (prevented)" : "")",
-                    explain: dispBlocked
-                        ? lang.t("有程序阻止显示器关闭（如全屏播放、caffeinate -d）", "A process is preventing display sleep (e.g. fullscreen video, caffeinate -d)")
-                        : (dispVal == 0
-                            ? lang.t("displaysleep=0，显示器永远不会自动关闭", "displaysleep=0: display never turns off automatically")
-                            : lang.t("显示器闲置 \(dispVal) 分钟后自动关闭", "Display turns off after \(dispVal) min of inactivity"))
+                    cmd: "pmset -g custom | grep displaysleep",
+                    explain: dispExplainHead + dispExplainTail
                 )
             )
 
@@ -762,6 +819,12 @@ struct ContentView: View {
     }
 
     // ── 辅助格式化函数 ─────────────────────────────────────────
+
+    /// 分电源档分钟数的展示文字：负数=未读取，0=永不，正数=N 分钟
+    private func displayProfileText(_ v: Int) -> String {
+        if v < 0 { return "?" }
+        return v == 0 ? lang.t("永不", "never") : lang.t("\(v) 分钟", "\(v) min")
+    }
 
     private func idleTimeLabel(_ val: Int) -> String {
         guard val >= 0 else { return "—" }
@@ -957,11 +1020,13 @@ struct ContentView: View {
         .background(Color(nsColor: .separatorColor).opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
     }
 
+    /// - zeroText: 非 nil 时允许减到 0，且 0 显示为该文字（用于「立即锁屏」这类 0 有语义的档位）
     private func minuteRow(
         icon: String,
         label: String,
         value: Binding<Int>,
-        accent: Color
+        accent: Color,
+        zeroText: String? = nil
     ) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon)
@@ -973,14 +1038,19 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             HStack(spacing: 4) {
-                Button(action: { if value.wrappedValue > 1 { value.wrappedValue -= 1 } }) {
+                Button(action: {
+                    let lowerBound = zeroText != nil ? 0 : 1
+                    if value.wrappedValue > lowerBound { value.wrappedValue -= 1 }
+                }) {
                     Image(systemName: "minus.circle.fill")
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
 
-                Text("\(value.wrappedValue) \(lang.t("分钟", "min"))")
+                Text(value.wrappedValue == 0 && zeroText != nil
+                     ? zeroText!
+                     : "\(value.wrappedValue) \(lang.t("分钟", "min"))")
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .frame(width: 52)
 

@@ -76,10 +76,27 @@ final class HibernateViewModel: ObservableObject {
     /// 磁盘空闲后的休眠超时分钟数（仅在 custom 模式下生效）
     @Published var diskSleepMinutes: Int = 10
 
+    // MARK: Display Off（自动关屏设置）
+    /// 当前选择的关屏模式（永不关屏 / 自定义）
+    @Published var displayOffMode: SleepMode = .neverSleep
+    /// 电池供电时的关屏超时分钟数（仅在 custom 模式下生效）
+    @Published var displayOffBatteryMinutes: Int = 5
+    /// 充电状态下的关屏超时分钟数（仅在 custom 模式下生效）
+    @Published var displayOffChargingMinutes: Int = 15
+    @Published var displayOffStatus: ActionStatus = .idle
+
+    /// 系统当前真实的分电源档关屏分钟数（读自 pmset -g custom，用于系统配置面板展示）
+    /// 与上面的 UI 编辑值分离：编辑值是用户意图，这里是系统实况。
+    @Published var sysDisplayOffBattery: Int = -1   // -1 = 未读取
+    @Published var sysDisplayOffAC: Int = -1
+
     // MARK: Display Lock（自动锁屏设置）
+    /// 真正的锁屏控制：关屏/进入屏保后是否要求输入密码，以及多少分钟宽限期。
+    /// 实现为 com.apple.screensaver 的 askForPassword / askForPasswordDelay，
+    /// 与关屏计时器（pmset displaysleep）完全解耦。
     /// 当前选择的锁屏模式（永不锁屏 / 自定义）
     @Published var displayLockMode: SleepMode = .neverSleep
-    /// 锁屏超时分钟数
+    /// 关屏后多少分钟才要求密码（仅在 custom 模式下生效）
     @Published var displayLockMinutes: Int = 5
     @Published var displayLockStatus: ActionStatus = .idle
 
@@ -194,14 +211,24 @@ final class HibernateViewModel: ObservableObject {
         }
 
         // --- 睡眠模式 ---
-        let sleepVal = intVal("sleep") ?? 0
-        if sleepVal == 0 {
-            sleepMode = .neverSleep
-        } else {
+        // 分电源档读真值：pmset -g 只有当前活动档的合并值，
+        // 必须解析 pmset -g custom，否则非活动档会被误填并在 Apply 时被静默覆盖。
+        let customRaw = ShellHelper.run("pmset -g custom")
+        let sleepPerProfile = PowerSettingsParser.perProfileMinutes(customOutput: customRaw, key: "sleep")
+        if let bat = sleepPerProfile.battery, let ac = sleepPerProfile.ac, bat > 0 || ac > 0 {
             sleepMode = .custom
-            // battery(-b) 和 charging(-c) 可能不同，尝试分别读，否则用同一值
-            batteryMinutes = sleepVal
-            chargingMinutes = sleepVal
+            batteryMinutes = bat
+            chargingMinutes = ac
+        } else {
+            // 单档场景（读不到分档或两侧相同）回退到合并值
+            let sleepVal = intVal("sleep") ?? 0
+            if sleepVal == 0 {
+                sleepMode = .neverSleep
+            } else {
+                sleepMode = .custom
+                batteryMinutes = sleepVal
+                chargingMinutes = sleepVal
+            }
         }
 
         // --- 磁盘睡眠 ---
@@ -213,13 +240,37 @@ final class HibernateViewModel: ObservableObject {
             diskSleepMinutes = diskVal
         }
 
-        // --- 自动锁屏 ---
-        let dispVal = intVal("displaysleep") ?? 0
-        if dispVal == 0 {
-            displayLockMode = .neverSleep
+        // --- 自动关屏 ---
+        // 同样按分电源档读真值，避免活动档覆盖非活动档
+        let dispPerProfile = PowerSettingsParser.perProfileMinutes(customOutput: customRaw, key: "displaysleep")
+        if let bat = dispPerProfile.battery, let ac = dispPerProfile.ac, bat > 0 || ac > 0 {
+            displayOffMode = .custom
+            displayOffBatteryMinutes = bat
+            displayOffChargingMinutes = ac
         } else {
+            let dispVal = intVal("displaysleep") ?? 0
+            if dispVal == 0 {
+                displayOffMode = .neverSleep
+            } else {
+                displayOffMode = .custom
+                displayOffBatteryMinutes = dispVal
+                displayOffChargingMinutes = dispVal
+            }
+        }
+
+        // --- 自动锁屏（关屏后的密码要求）---
+        // 键缺失时系统按出厂默认「要求密码、5 分钟宽限」处理，解析层负责该事实。
+        let pwRaw = ShellHelper.run("defaults read com.apple.screensaver askForPassword 2>/dev/null")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let delayRaw = ShellHelper.run("defaults read com.apple.screensaver askForPasswordDelay 2>/dev/null")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let lockState = PowerSettingsParser.parseLockState(passwordRaw: pwRaw, delayRaw: delayRaw)
+        if lockState.enabled {
             displayLockMode = .custom
-            displayLockMinutes = dispVal
+            // 0 分钟 = 关屏立即锁屏，是合法档位，不再归一为 1 分钟
+            displayLockMinutes = lockState.minutes
+        } else {
+            displayLockMode = .neverSleep
         }
 
         // --- 合盖行为（disablesleep=1 明确禁用，或检测到 App 自己的 caffeinate 在跑）
@@ -280,28 +331,57 @@ final class HibernateViewModel: ObservableObject {
         sysDisplaySleepBlockers = blockers(for: "displaysleep")
         sysAssertionBlockers    = collectSleepAssertionBlockers()
 
+        // 分电源档关屏实况（pmset -g custom），供系统配置面板展示
+        let customRaw = ShellHelper.run("pmset -g custom")
+        let dispPerProfile = PowerSettingsParser.perProfileMinutes(customOutput: customRaw, key: "displaysleep")
+        sysDisplayOffBattery = dispPerProfile.battery ?? -1
+        sysDisplayOffAC = dispPerProfile.ac ?? -1
+
         caffeinateRunning = isManagedCaffeinateRunning
     }
 
     // MARK: - Apply Sleep Mode（应用睡眠设置）
 
     /// 根据用户选择，通过 pmset 命令设置系统睡眠参数。
-    /// - neverSleep: `pmset -a sleep 0 displaysleep 0`（-a = 所有电源模式）
+    /// 只管系统睡眠（pmset sleep），不触碰关屏计时器 displaysleep —— 后者由「自动关屏」独立控制。
+    /// - neverSleep: `pmset -a sleep 0`（-a = 所有电源模式）
     /// - custom: 分别设置电池(-b)和充电(-c)模式下的超时时间
     func applySleepMode() async {
         sleepStatus = .applying
         do {
             switch sleepMode {
             case .neverSleep:
-                try await ShellHelper.runWithAdmin("pmset -a sleep 0 displaysleep 0")
+                try await ShellHelper.runWithAdmin("pmset -a sleep 0")
             case .custom:
-                let cmd = "pmset -b sleep \(batteryMinutes) displaysleep \(batteryMinutes); pmset -c sleep \(chargingMinutes) displaysleep \(chargingMinutes)"
+                let cmd = "pmset -b sleep \(batteryMinutes); pmset -c sleep \(chargingMinutes)"
                 try await ShellHelper.runWithAdmin(cmd)
             }
             sleepStatus = .applied
             refreshPmsetInfo()  // 应用后刷新显示最新状态
         } catch {
             sleepStatus = .error(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Apply Display Off（应用自动关屏设置）
+
+    /// 通过 pmset 命令设置屏幕关闭计时器（pmset displaysleep），与系统睡眠、锁屏完全解耦。
+    /// - neverSleep: `pmset -a displaysleep 0`（屏幕永不自动关闭）
+    /// - custom: 分别设置电池(-b)和充电(-c)模式下的关屏分钟数
+    func applyDisplayOff() async {
+        displayOffStatus = .applying
+        do {
+            switch displayOffMode {
+            case .neverSleep:
+                try await ShellHelper.runWithAdmin("pmset -a displaysleep 0")
+            case .custom:
+                let cmd = "pmset -b displaysleep \(displayOffBatteryMinutes); pmset -c displaysleep \(displayOffChargingMinutes)"
+                try await ShellHelper.runWithAdmin(cmd)
+            }
+            displayOffStatus = .applied
+            refreshPmsetInfo()
+        } catch {
+            displayOffStatus = .error(error.localizedDescription)
         }
     }
 
@@ -328,21 +408,44 @@ final class HibernateViewModel: ObservableObject {
 
     // MARK: - Apply Display Lock（应用自动锁屏设置）
 
-    /// 通过 pmset 命令设置屏幕关闭计时器（关屏后自动锁定）。
+    /// 设置真正的自动锁屏：关屏/屏保后是否要求输入密码。
+    /// 实现为 com.apple.screensaver 的 askForPassword（是否要求密码）与
+    /// askForPasswordDelay（关屏后多少秒宽限期），属于当前用户偏好，无需管理员权限。
+    /// - neverSleep: 不要求密码（关屏后直接回到桌面）
+    /// - custom: 要求密码，关屏 N 分钟内唤醒免输密码，超过后需要密码
     func applyDisplayLock() async {
         displayLockStatus = .applying
-        do {
-            switch displayLockMode {
-            case .neverSleep:
-                try await ShellHelper.runWithAdmin("pmset -a displaysleep 0")
-            case .custom:
-                try await ShellHelper.runWithAdmin("pmset -a displaysleep \(displayLockMinutes)")
-            }
-            displayLockStatus = .applied
-            refreshPmsetInfo()
-        } catch {
-            displayLockStatus = .error(error.localizedDescription)
+        switch displayLockMode {
+        case .neverSleep:
+            _ = ShellHelper.run("defaults write com.apple.screensaver askForPassword -int 0")
+        case .custom:
+            _ = ShellHelper.run("defaults write com.apple.screensaver askForPassword -int 1")
+            _ = ShellHelper.run("defaults write com.apple.screensaver askForPasswordDelay -int \(displayLockMinutes * 60)")
         }
+        // 读回验证写入是否真实生效（开关与宽限期都验）
+        let verify = ShellHelper.run("defaults read com.apple.screensaver askForPassword 2>/dev/null")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let expectEnabled = displayLockMode == .custom
+        let actualEnabled = verify == "1" || verify.lowercased() == "true"
+        guard actualEnabled == expectEnabled else {
+            displayLockStatus = .error(langT("写入未生效", "Write did not take effect"))
+            return
+        }
+        if case .custom = displayLockMode {
+            let delayVerify = ShellHelper.run("defaults read com.apple.screensaver askForPasswordDelay 2>/dev/null")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let actualDelay = Int(delayVerify.components(separatedBy: ".").first ?? "") ?? -1
+            guard actualDelay == displayLockMinutes * 60 else {
+                displayLockStatus = .error(langT("宽限期写入未生效", "Delay write did not take effect"))
+                return
+            }
+        }
+        displayLockStatus = .applied
+    }
+
+    /// 界面语言便捷翻译（与 ContentView 中的 LanguageManager.t 一致）
+    private func langT(_ zh: String, _ en: String) -> String {
+        UserDefaults.standard.bool(forKey: "isEnglish") ? en : zh
     }
 
     // MARK: - Apply Lid Mode
@@ -439,6 +542,12 @@ final class HibernateViewModel: ObservableObject {
             }
             try await ShellHelper.runWithAdmin(cmds.joined(separator: "; "))
             hibernateModeStatus = .applied
+            // 睡眠深度变化会改写 disablesleep/hibernatemode 等合盖联动参数，
+            // 合盖不睡眠模式下必须重走合盖应用逻辑，否则系统实况与 UI 承诺偏离
+            // （如 hybrid 需要 disablesleep=1，而本函数不写它）。
+            if lidMode == .noSleepOnLidClose && !lidStatus.isApplying {
+                await applyLidMode()
+            }
             refreshPmsetInfo()
         } catch {
             hibernateModeStatus = .error(error.localizedDescription)
@@ -450,21 +559,27 @@ final class HibernateViewModel: ObservableObject {
     /// 电源键短按行为：
     /// - displaySleep → 仅关屏（PowerButtonSleepsSystem = NO）
     /// - systemSleep  → 系统睡眠（恢复默认）
+    /// PowerButtonSleepsSystem 是当前用户域的 loginwindow 偏好，读回（loadCurrentSettings）
+    /// 也以当前用户身份读；以 root 写入会落到 root 用户域、写读分裂且系统读不到，
+    /// 因此这里用普通权限写用户域，与读回路径一致。
     func applyPowerButtonBehavior() async {
         powerButtonStatus = .applying
-        do {
-            let cmd: String
-            switch powerButtonMode {
-            case .displaySleep:
-                cmd = "defaults write com.apple.loginwindow PowerButtonSleepsSystem -bool NO"
-            case .systemSleep:
-                cmd = "defaults delete com.apple.loginwindow PowerButtonSleepsSystem 2>/dev/null; true"
-            }
-            try await ShellHelper.runWithAdmin(cmd)
-            powerButtonStatus = .applied
-        } catch {
-            powerButtonStatus = .error(error.localizedDescription)
+        switch powerButtonMode {
+        case .displaySleep:
+            _ = ShellHelper.run("defaults write com.apple.loginwindow PowerButtonSleepsSystem -bool NO")
+        case .systemSleep:
+            _ = ShellHelper.run("defaults delete com.apple.loginwindow PowerButtonSleepsSystem 2>/dev/null; true")
         }
+        // 读回验证写读一致
+        let verify = ShellHelper.run("defaults read com.apple.loginwindow PowerButtonSleepsSystem 2>/dev/null")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let expectDisplaySleep = powerButtonMode == .displaySleep
+        let actualDisplaySleep = verify == "0"
+        guard actualDisplaySleep == expectDisplaySleep else {
+            powerButtonStatus = .error(langT("写入未生效", "Write did not take effect"))
+            return
+        }
+        powerButtonStatus = .applied
     }
 
     /// 立即执行睡眠/休眠：
@@ -618,6 +733,8 @@ final class HibernateViewModel: ObservableObject {
         applyAllStatus = .applying
         await applySleepMode()
         if case .error = sleepStatus { applyAllStatus = .error("Auto sleep failed"); return }
+        await applyDisplayOff()
+        if case .error = displayOffStatus { applyAllStatus = .error("Display off failed"); return }
         await applyDisplayLock()
         if case .error = displayLockStatus { applyAllStatus = .error("Display lock failed"); return }
         await applyDiskSleepMode()

@@ -23,7 +23,7 @@ macOS 菜单栏电源管理工具，无需终端，直观控制系统休眠、�
 
 ![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-blue)
 ![Chip](https://img.shields.io/badge/chip-Apple%20Silicon-green)
-![Version](https://img.shields.io/badge/version-v5.0-orange)
+![Version](https://img.shields.io/badge/version-v6.1-orange)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 ---
@@ -32,13 +32,24 @@ macOS 菜单栏电源管理工具，无需终端，直观控制系统休眠、�
 
 | 功能 | 说明 |
 |------|------|
-| 🌙 **自动休眠** | 系统 / 显示器休眠计时器（永不 或 自定义分钟数，分电池 / 充电分别设置） |
+| 🌙 **自动休眠** | 系统休眠计时器（永不 或 自定义分钟数，分电池 / 充电分别设置） |
+| 🖥 **自动关屏** | 显示器关闭计时器（永不 或 自定义分钟数，分电池 / 充电分别设置），与系统睡眠相互独立 |
+| 🔒 **自动锁屏** | 关屏后是否要求密码及宽限分钟数（screensaver askForPassword），计时从关屏起算 |
 | 💾 **磁盘休眠** | 磁盘空闲多久后停转（0 = 永不） |
 | 💻 **合盖行为** | 合盖后继续运行并关闭所有屏幕（含外接），开盖恢复显示；或正常进入休眠 |
 | 😴 **休眠模式** | 三种模式切换，附唤醒速度 / 断电保护 / 待机耗电说明，支持立即执行 |
 | 🔘 **电源键行为** | 短按电源键：关闭屏幕 或 进入睡眠 |
 | 📋 **系统配置** | 结构化展示当前 pmset 实际状态，每行可展开查看系统指令与白话解读 |
 | 🌐 **语言切换** | 右键状态栏图标，一键切换中文 / English |
+
+### 全局快捷键
+
+| 快捷键 | 动作 |
+|--------|------|
+| ⌥⌘S | 立即睡眠 |
+| ⌥⌘L | 立即锁屏 |
+| ⌥⌘O | 关闭屏幕 |
+| ⌥⌘T | 触控板清洁开关 |
 
 ---
 
@@ -73,7 +84,7 @@ macOS 菜单栏电源管理工具，无需终端，直观控制系统休眠、�
 
 **方式一：下载 DMG（推荐）**
 
-1. 前往 [Releases](../../releases) 页面下载最新的 `HibernateControl_v5.0.dmg`
+1. 前往 [Releases](../../releases) 页面下载最新的 `HibernateControl_v6.1.dmg`
 2. 双击打开 DMG，将 `HibernateControl.app` 拖到「应用程序」文件夹
 3. 点击菜单栏的盾牌图标即可使用
 
@@ -87,9 +98,19 @@ swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos14.0 \
   -parse-as-library \
   HibernateControlApp.swift LanguageManager.swift ContentView.swift \
   HibernateViewModel.swift ShellHelper.swift LidDisplayController.swift \
-  KeyboardCleaner.swift TrackpadCleaner.swift \
+  KeyboardCleaner.swift TrackpadCleaner.swift PowerSettingsParser.swift \
   -o HibernateControl.app/Contents/MacOS/HibernateControl
 open HibernateControl.app
+```
+
+解析层回归测试：
+
+```bash
+mkdir -p .lid-display-work/test-bin
+swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos14.0 \
+  PowerSettingsParser.swift Tests/PowerSettingsParserTests.swift \
+  -o .lid-display-work/test-bin/parser-tests
+.lid-display-work/test-bin/parser-tests   # 输出 ALL PASS 即通过
 ```
 
 ---
@@ -136,7 +157,7 @@ macOS sleep management is powerful but completely hidden from normal users:
 
 ![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-blue)
 ![Chip](https://img.shields.io/badge/chip-Apple%20Silicon-green)
-![Version](https://img.shields.io/badge/version-v5.0-orange)
+![Version](https://img.shields.io/badge/version-v6.1-orange)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 ---
@@ -145,13 +166,24 @@ macOS sleep management is powerful but completely hidden from normal users:
 
 | Feature | Description |
 |---------|-------------|
-| 🌙 **Auto Sleep** | Set system / display sleep timer per power source (battery vs charging) or disable entirely |
+| 🌙 **Auto Sleep** | Set system sleep timer per power source (battery vs charging) or disable entirely |
+| 🖥 **Display Off** | Display-off timer per power source (battery vs charging) or disable entirely, independent of system sleep |
+| 🔒 **Auto Lock** | Require password after display turns off, with a grace period in minutes (screensaver askForPassword) |
 | 💾 **Disk Hibernate** | Control idle spin-down time (0 = never) |
 | 💻 **Lid Behavior** | Stay awake with all displays off (including external) on close and restore on open, or sleep normally |
 | 😴 **Hibernate Mode** | Switch between 3 modes with speed / safety / power metrics; execute immediately |
 | 🔘 **Power Button** | Short press: turn off display only, or put system to sleep |
 | 📋 **System Config** | Structured live view of pmset state; tap any row to expand the terminal command + plain-English explanation |
 | 🌐 **Language** | Right-click the menu bar icon to switch Chinese / English |
+
+### Global Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| ⌥⌘S | Sleep now |
+| ⌥⌘L | Lock screen |
+| ⌥⌘O | Display off |
+| ⌥⌘T | Toggle trackpad cleaning |
 
 ---
 
@@ -186,7 +218,7 @@ Tap any row to expand:
 
 **Option 1: Download DMG (recommended)**
 
-1. Go to [Releases](../../releases) and download `HibernateControl_v5.0.dmg`
+1. Go to [Releases](../../releases) and download `HibernateControl_v6.1.dmg`
 2. Open the DMG and drag `HibernateControl.app` to your Applications folder
 3. Click the shield icon in the menu bar to get started
 
@@ -200,9 +232,19 @@ swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos14.0 \
   -parse-as-library \
   HibernateControlApp.swift LanguageManager.swift ContentView.swift \
   HibernateViewModel.swift ShellHelper.swift LidDisplayController.swift \
-  KeyboardCleaner.swift TrackpadCleaner.swift \
+  KeyboardCleaner.swift TrackpadCleaner.swift PowerSettingsParser.swift \
   -o HibernateControl.app/Contents/MacOS/HibernateControl
 open HibernateControl.app
+```
+
+Parser regression tests:
+
+```bash
+mkdir -p .lid-display-work/test-bin
+swiftc -sdk $(xcrun --show-sdk-path) -target arm64-apple-macos14.0 \
+  PowerSettingsParser.swift Tests/PowerSettingsParserTests.swift \
+  -o .lid-display-work/test-bin/parser-tests
+.lid-display-work/test-bin/parser-tests   # prints ALL PASS on success
 ```
 
 ---

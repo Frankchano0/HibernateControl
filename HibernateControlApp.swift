@@ -43,7 +43,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 注册全局快捷键：
     /// - ⌥⌘S → 立即休眠
-    /// - ⌥⌘L → 关闭屏幕
+    /// - ⌥⌘L → 立即锁屏
+    /// - ⌥⌘O → 关闭屏幕（不用 ⌥⌘D：那是系统「隐藏程序坞」快捷键，会被同时触发）
     private func registerGlobalHotKey() {
         let trusted = AXIsProcessTrustedWithOptions(
             [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -59,6 +60,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in await self?.viewModel.sleepNow() }
             case 37: // L → 立即锁屏
                 self?.lockScreenNow()
+            case 31: // O → 关闭屏幕
+                self?.displaySleepNow()
             case 17: // T → 切换触控板清洁
                 if TrackpadCleaner.shared.isActive {
                     TrackpadCleaner.shared.stop()
@@ -125,7 +128,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         lockItem.target = self
         menu.addItem(lockItem)
 
-        let displayTitle = langManager.isEnglish ? "Display Off" : "关闭屏幕"
+        let displayTitle = langManager.isEnglish ? "Display Off  ⌥⌘O" : "关闭屏幕  ⌥⌘O"
         let displayItem = NSMenuItem(title: displayTitle, action: #selector(displaySleepNow), keyEquivalent: "")
         displayItem.target = self
         menu.addItem(displayItem)
